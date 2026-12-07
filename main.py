@@ -277,22 +277,50 @@ async def ws_endpoint(ws: WebSocket, room_id: str):
 
 
 @app.get("/champ_images/{name}")
+@app.get("/champ_images/{name}")
 async def serve_image(name: str):
     if "." in name:
         name = name.rsplit(".", 1)[0]
-    candidates = [name, RU_TO_EN.get(name, name)]
-
-    for cand in candidates:
+    
+    candidates = set()
+    candidates.add(name)
+    
+    # Если это русское имя — добавляем английское
+    if name in RU_TO_EN:
+        candidates.add(RU_TO_EN[name])
+    else:
+        # Если английское — ищем русское
+        for ru, en in RU_TO_EN.items():
+            if en.lower() == name.lower():
+                candidates.add(ru)
+                break
+    
+    # Делаем варианты: с пробелами, без пробелов, с апострофами, без
+    variants = set()
+    for c in candidates:
+        variants.add(c)
+        variants.add(c.replace(" ", ""))
+        variants.add(c.replace(" ", "_"))
+        variants.add(c.replace("'", ""))
+        variants.add(c.replace(" ", "").replace("'", ""))
+        variants.add(c.replace(" ", "_").replace("'", ""))
+        
+    # 1. Прямой поиск по файлам
+    for v in variants:
         for ext in [".png", ".PNG", ".jpg", ".JPG", ".jpeg", ".webp"]:
-            p = CHAMP_IMAGES_DIR / f"{cand}{ext}"
+            p = CHAMP_IMAGES_DIR / f"{v}{ext}"
             if p.is_file():
                 return FileResponse(p)
 
+    # 2. Нечёткий поиск (если прямой не сработал)
     if CHAMP_IMAGES_DIR.is_dir():
-        lower_set = {c.lower() for c in candidates}
+        # Приводим все варианты к нижнему регистру и убираем пробелы/апострофы
+        norm_variants = {v.lower().replace(" ", "").replace("'", "") for v in variants}
+        
         for f in CHAMP_IMAGES_DIR.iterdir():
             if f.is_file() and f.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
-                if f.stem.lower() in lower_set:
+                norm_stem = f.stem.lower().replace(" ", "").replace("'", "")
+                if norm_stem in norm_variants:
                     return FileResponse(f)
 
     return Response(content=PLACEHOLDER_PNG, media_type="image/png")
@@ -411,8 +439,7 @@ let reconnectTimer = null;
 function esc(s){return String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 
 function imgUrl(ru){
-  const api = (RU_TO_EN[ru]||ru).replace(/[\\s'.]/g,'');
-  return `/champ_images/${encodeURIComponent(api)}.png`;
+  return `/champ_images/${encodeURIComponent(ru)}.png`;
 }
 
 function connect(){
