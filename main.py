@@ -182,16 +182,6 @@ def _swap_role(state: dict, team_key: str, from_idx: int, to_role: str):
         return
     if not (0 <= from_idx < 5 and 0 <= to_idx < 5):
         return
-    
-    # Меняем местами игроков
-    team = state["team_a"] if team_key == "A" else state["team_b"]
-    team[from_idx], team[to_idx] = team[to_idx], team[from_idx]
-    
-    # Меняем местами их чемпионов (сетка переедет вместе с игроком)
-    if "champs" in state and state["champs"] and team_key in state["champs"]:
-        champs = state["champs"][team_key]
-        if from_idx < len(champs) and to_idx < len(champs):
-            champs[from_idx], champs[to_idx] = champs[to_idx], champs[from_idx]
 
 
 def _set_ban(state: dict, champ: str, banned: bool):
