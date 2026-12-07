@@ -182,6 +182,10 @@ def _swap_role(state: dict, team_key: str, from_idx: int, to_role: str):
         return
     if not (0 <= from_idx < 5 and 0 <= to_idx < 5):
         return
+        
+    # Вот эти две строки вы потеряли — они и меняют ники местами:
+    team = state["team_a"] if team_key == "A" else state["team_b"]
+    team[from_idx], team[to_idx] = team[to_idx], team[from_idx]
 
 
 def _set_ban(state: dict, champ: str, banned: bool):
