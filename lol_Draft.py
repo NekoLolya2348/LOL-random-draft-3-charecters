@@ -1,11 +1,17 @@
-import streamlit as st
+import json
 import random
+import uuid
 from io import BytesIO
+from pathlib import Path
+from typing import Dict, Set
 
-st.set_page_config(page_title="LoL Drafter", page_icon="🎮", layout="wide")
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, HTMLResponse, Response
+from PIL import Image
+
+app = FastAPI()
 
 ROLES = ["Топ", "Лес", "Мид", "Адк", "Поддержка"]
-DDRAGON_VERSION = "15.10.1"
 
 CHAMPIONS_BY_ROLE = {
     "Топ": ["Ёнэ", "Акали", "Амбесса", "Атрокс", "Варвик", "Вейн", "Волибир", "Гангпланк", "Гарен", "Гвен", "Гнар", "Грагас", "Дариус", "Джакс", "Джейс", "Доктор Мундо", "Иллаой", "Ирелия", "Йорик", "К'Санте", "Камилла", "Квинн", "Кейл", "Кеннен", "Клед", "Мальфит", "Мордекайзер", "Насус", "Олаф", "Орн", "Пантеон", "Поппи", "Райз", "Рамбл", "Ренектон", "Ривен", "Сетт", "Синджед", "Сион", "Таам Кенч", "Тимо", "Трандл", "Триндамир", "Удир", "Ургот", "Фиора", "Хеймердингер", "Чо'Гат", "Шен", "Ясуо"],
@@ -19,311 +25,546 @@ RU_TO_EN = {
     "Ёнэ": "Yone", "Аврора": "Aurora", "Азир": "Azir", "Акали": "Akali", "Акшан": "Akshan", "Алистар": "Alistar", "Амбесса": "Ambessa", "Амуму": "Amumu", "Анивия": "Anivia", "Ари": "Ahri", "Атрокс": "Aatrox", "Аурелион Сол": "AurelionSol", "Афелий": "Aphelios", "Бард": "Bard", "Бел'Вет": "Belveth", "Блицкранк": "Blitzcrank", "Брайер": "Briar", "Браум": "Braum", "Брэнд": "Brand", "Вай": "Vi", "Варвик": "Warwick", "Варус": "Varus", "Вейгар": "Veigar", "Вейн": "Vayne", "Векс": "Vex", "Вел'Коз": "Velkoz", "Виего": "Viego", "Виктор": "Viktor", "Владимир": "Vladimir", "Волибир": "Volibear", "Вуконг": "MonkeyKing", "Галио": "Galio", "Гангпланк": "Gangplank", "Гарен": "Garen", "Гвен": "Gwen", "Гекарим": "Hecarim", "Гнар": "Gnar", "Грагас": "Gragas", "Грейвз": "Graves", "Дариус": "Darius", "Джакс": "Jax", "Джарван IV": "JarvanIV", "Джейс": "Jayce", "Джин": "Jhin", "Джинкс": "Jinx", "Диана": "Diana", "Доктор Мундо": "DrMundo", "Дрейвен": "Draven", "Жанна": "Janna", "Зайра": "Zyra", "Зак": "Zac", "Зед": "Zed", "Зерат": "Xerath", "Зери": "Zeri", "Зиггс": "Ziggs", "Зилеан": "Zilean", "Зои": "Zoe", "Иверн": "Ivern", "Иллаой": "Illaoi", "Ирелия": "Irelia", "Йорик": "Yorick", "К'Санте": "KSante", "Ка'Зикс": "Khazix", "Каин": "Kayn", "Кай'Са": "Kaisa", "Калиста": "Kalista", "Камилла": "Camille", "Карма": "Karma", "Картус": "Karthus", "Кассадин": "Kassadin", "Кассиопея": "Cassiopeia", "Катарина": "Katarina", "Квинн": "Quinn", "Кейл": "Kayle", "Кейтлин": "Caitlyn", "Кеннен": "Kennen", "Киана": "Qiyana", "Киндред": "Kindred", "Клед": "Kled", "Ког'Мао": "KogMaw", "Корки": "Corki", "Ксин Жао": "XinZhao", "Ле Блан": "Leblanc", "Леона": "Leona", "Ли Син": "LeeSin", "Лиллия": "Lillia", "Лиссандра": "Lissandra", "Локк": "Locke", "Лулу": "Lulu", "Люкс": "Lux", "Люциан": "Lucian", "Мальзахар": "Malzahar", "Мальфит": "Malphite", "Маокай": "Maokai", "Мастер Йи": "MasterYi", "Милио": "Milio", "Мисс Фортуна": "MissFortune", "Моргана": "Morgana", "Мордекайзер": "Mordekaiser", "Мэл": "Mel", "Наафири": "Naafiri", "Нами": "Nami", "Насус": "Nasus", "Наутилус": "Nautilus", "Нидали": "Nidalee", "Нико": "Neeko", "Нила": "Nilah", "Ноктюрн": "Nocturne", "Нуну и Виллумп": "Nunu", "Олаф": "Olaf", "Орианна": "Orianna", "Орн": "Ornn", "Пайк": "Pyke", "Пантеон": "Pantheon", "Поппи": "Poppy", "Райз": "Ryze", "Рамбл": "Rumble", "Раммус": "Rammus", "Рек'Сай": "RekSai", "Релл": "Rell", "Рената Гласк": "Renata", "Ренгар": "Rengar", "Ренектон": "Renekton", "Ривен": "Riven", "Рэйкан": "Rakan", "Сайлас": "Sylas", "Самира": "Samira", "Свейн": "Swain", "Седжуани": "Sejuani", "Сенна": "Senna", "Серафина": "Seraphine", "Сетт": "Sett", "Сивир": "Sivir", "Синджед": "Singed", "Синдра": "Syndra", "Сион": "Sion", "Скарнер": "Skarner", "Смолдер": "Smolder", "Сона": "Sona", "Сорака": "Soraka", "Таам Кенч": "TahmKench", "Талия": "Taliyah", "Талон": "Talon", "Тарик": "Taric", "Твистед Фэйт": "TwistedFate", "Твич": "Twitch", "Тимо": "Teemo", "Трандл": "Trundle", "Треш": "Thresh", "Триндамир": "Tryndamere", "Тристана": "Tristana", "Удир": "Udyr", "Ургот": "Urgot", "Фиддлстикс": "Fiddlesticks", "Физз": "Fizz", "Фиора": "Fiora", "Хвэй": "Hwei", "Хеймердингер": "Heimerdinger", "Чо'Гат": "Chogath", "Шако": "Shaco", "Шая": "Xayah", "Шен": "Shen", "Шивана": "Shyvana", "Эвелинн": "Evelynn", "Эзреаль": "Ezreal", "Экко": "Ekko", "Элиза": "Elise", "Энни": "Annie", "Эш": "Ashe", "Юми": "Yuumi", "Юнара": "Yunara", "Ясуо": "Yasuo",
 }
 
+CHAMP_IMAGES_DIR = Path(__file__).parent / "champ_images"
 
-def _api_name(ru: str) -> str:
-    api = RU_TO_EN.get(ru, ru).replace(" ", "").replace("'", "").replace(".", "")
-    return "MonkeyKing" if api == "Wukong" else api
+_buf = BytesIO()
+Image.new("RGBA", (96, 96), (80, 80, 80, 255)).save(_buf, "PNG")
+PLACEHOLDER_PNG = _buf.getvalue()
 
 
-@st.cache_data(show_spinner=False, ttl=86400)
-def get_champ_image(ru: str, banned: bool) -> bytes:
-    import requests
-    from PIL import Image, ImageDraw
-    url = f"https://ddragon.leagueoflegends.com/cdn/{DDRAGON_VERSION}/img/champion/{_api_name(ru)}.png"
+class Room:
+    def __init__(self, room_id: str):
+        self.room_id = room_id
+        self.clients: Set[WebSocket] = set()
+        self.state = {
+            "phase": "setup",
+            "team_a": [None] * 5,
+            "team_b": [None] * 5,
+            "available_players": [],
+            "draft_sequence": [],
+            "turn_idx": 0,
+            "banned": [],
+            "champs": {"A": [], "B": []},
+            "mode": "classic",
+            "draft_type": "snake",
+            "rolled_history": [],
+            "last_fallback": False,
+        }
+
+    async def broadcast(self):
+        dead = []
+        payload = json.dumps({"type": "state", "data": self.state}, ensure_ascii=False)
+        for ws in list(self.clients):
+            try:
+                await ws.send_text(payload)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            self.clients.discard(ws)
+
+
+rooms: Dict[str, Room] = {}
+
+
+def get_or_create_room(room_id: str) -> Room:
+    if room_id not in rooms:
+        rooms[room_id] = Room(room_id)
+    return rooms[room_id]
+
+
+def _assign_champs(state: dict, reroll_roles: bool):
+    team_a = list(state["team_a"])
+    team_b = list(state["team_b"])
+    if reroll_roles:
+        random.shuffle(team_a)
+        random.shuffle(team_b)
+        state["team_a"] = team_a
+        state["team_b"] = team_b
+
+    state["banned"] = []
+    used = set()
+    history = set(state["rolled_history"])
+    fallback = False
+    champs = {"A": [], "B": []}
+
+    for team_key, team in [("A", team_a), ("B", team_b)]:
+        for i, player in enumerate(team):
+            if player is None:
+                champs[team_key].append([])
+                continue
+            role = ROLES[i]
+            avail = [c for c in CHAMPIONS_BY_ROLE[role] if c not in used and c not in history]
+            if len(avail) < 3:
+                avail = [c for c in CHAMPIONS_BY_ROLE[role] if c not in used]
+                fallback = True
+                if len(avail) < 3:
+                    avail = list(CHAMPIONS_BY_ROLE[role])
+            random.shuffle(avail)
+            picked = avail[:3]
+            for c in picked:
+                used.add(c)
+                history.add(c)
+            champs[team_key].append(picked)
+
+    state["rolled_history"] = list(history)
+    state["champs"] = champs
+    state["last_fallback"] = fallback
+
+
+def _start_draft(state: dict, data: dict):
+    if state["phase"] != "setup":
+        return
+    players = [p.strip() for p in data.get("players", []) if p.strip()]
+    if len(players) != 10:
+        return
+
+    mode = data.get("mode", "classic")
+    draft_type = data.get("draft_type", "snake")
+    state["mode"] = mode
+    state["draft_type"] = draft_type
+    state["rolled_history"] = []
+    state["banned"] = []
+    state["champs"] = {"A": [], "B": []}
+    state["last_fallback"] = False
+
+    if draft_type == "random":
+        random.shuffle(players)
+        state["team_a"] = players[:5]
+        state["team_b"] = players[5:]
+        state["available_players"] = []
+        state["draft_sequence"] = []
+        state["phase"] = "results"
+        if mode == "random_3":
+            _assign_champs(state, reroll_roles=False)
+        return
+
+    cap1, cap2 = players[0], players[1]
+    available = players[2:]
+    state["team_a"] = [cap1, None, None, None, None]
+    state["team_b"] = [cap2, None, None, None, None]
+    state["available_players"] = available
+    state["draft_sequence"] = (
+        ["A", "B", "B", "A", "A", "B", "B", "A"] if draft_type == "snake"
+        else ["A", "B", "A", "B", "A", "B", "A", "B"]
+    )
+    state["turn_idx"] = 0
+    state["phase"] = "drafting"
+
+
+def _pick(state: dict, player: str):
+    if state["phase"] != "drafting":
+        return
+    if player not in state["available_players"]:
+        return
+    team_key = state["draft_sequence"][state["turn_idx"]]
+    team = state["team_a"] if team_key == "A" else state["team_b"]
+    for i in range(5):
+        if team[i] is None:
+            team[i] = player
+            break
+    state["available_players"].remove(player)
+    state["turn_idx"] += 1
+    if state["turn_idx"] >= len(state["draft_sequence"]):
+        state["phase"] = "results"
+        if state["mode"] == "random_3":
+            _assign_champs(state, reroll_roles=False)
+
+
+def _swap_role(state: dict, team_key: str, from_idx: int, to_role: str):
     try:
-        r = requests.get(url, timeout=10)
-        r.raise_for_status()
-        img = Image.open(BytesIO(r.content)).convert("RGBA").resize((96, 96), Image.LANCZOS)
-    except Exception:
-        img = Image.new("RGBA", (96, 96), (80, 80, 80, 255))
-    if banned:
-        img = Image.alpha_composite(img, Image.new("RGBA", (96, 96), (0, 0, 0, 130)))
-        draw = ImageDraw.Draw(img)
-        draw.line([(8, 8), (88, 88)], fill=(255, 40, 40, 255), width=8)
-        draw.line([(8, 88), (88, 8)], fill=(255, 40, 40, 255), width=8)
-    buf = BytesIO()
-    img.save(buf, "PNG")
-    return buf.getvalue()
+        to_idx = ROLES.index(to_role)
+    except ValueError:
+        return
+    if from_idx == to_idx:
+        return
+    if not (0 <= from_idx < 5 and 0 <= to_idx < 5):
+        return
+    team = state["team_a"] if team_key == "A" else state["team_b"]
+    team[from_idx], team[to_idx] = team[to_idx], team[from_idx]
+    champs = state["champs"].get(team_key, [])
+    if champs and from_idx < len(champs) and to_idx < len(champs):
+        champs[from_idx], champs[to_idx] = champs[to_idx], champs[from_idx]
 
 
-# ================= SESSION STATE =================
-def init_state():
-    defaults = {
+def _set_ban(state: dict, champ: str, banned: bool):
+    if banned and champ not in state["banned"]:
+        state["banned"].append(champ)
+    elif not banned and champ in state["banned"]:
+        state["banned"].remove(champ)
+
+
+def _reroll(state: dict, roles: bool):
+    if state["phase"] != "results" or state["mode"] != "random_3":
+        return
+    _assign_champs(state, reroll_roles=roles)
+
+
+def _reset(state: dict):
+    state.update({
         "phase": "setup",
         "team_a": [None] * 5,
         "team_b": [None] * 5,
         "available_players": [],
         "draft_sequence": [],
         "turn_idx": 0,
-        "roles_data": {"A": [], "B": []},
-        "banned": set(),
-        "used_champions": set(),
-        "rolled_history": set(),
+        "banned": [],
+        "champs": {"A": [], "B": []},
+        "mode": "classic",
+        "draft_type": "snake",
+        "rolled_history": [],
         "last_fallback": False,
-        "pending_change": None,
+    })
+
+
+async def handle_action(room: Room, data: dict):
+    action = data.get("action")
+    state = room.state
+
+    if action == "start_draft":
+        _start_draft(state, data)
+    elif action == "pick":
+        _pick(state, data.get("player", ""))
+    elif action == "swap_role":
+        _swap_role(state, data.get("team", "A"), int(data.get("from_index", 0)), data.get("to_role", ""))
+    elif action == "set_ban":
+        _set_ban(state, data.get("champ", ""), bool(data.get("banned", False)))
+    elif action == "reroll":
+        _reroll(state, bool(data.get("roles", False)))
+    elif action == "reset":
+        _reset(state)
+    else:
+        return
+
+    await room.broadcast()
+
+
+@app.get("/")
+async def index():
+    return HTMLResponse(LANDING_HTML)
+
+
+@app.post("/api/rooms")
+async def create_room():
+    room_id = uuid.uuid4().hex[:8]
+    get_or_create_room(room_id)
+    return {"room_id": room_id}
+
+
+@app.get("/room/{room_id}")
+async def room_page(room_id: str):
+    get_or_create_room(room_id)
+    html = ROOM_HTML.replace("__ROOM_ID__", room_id)
+    html = html.replace("__RU_TO_EN_JSON__", json.dumps(RU_TO_EN, ensure_ascii=False))
+    return HTMLResponse(html)
+
+
+@app.websocket("/ws/{room_id}")
+async def ws_endpoint(ws: WebSocket, room_id: str):
+    await ws.accept()
+    room = get_or_create_room(room_id)
+    room.clients.add(ws)
+    try:
+        await ws.send_json({"type": "state", "data": room.state})
+        while True:
+            data = await ws.receive_json()
+            await handle_action(room, data)
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        room.clients.discard(ws)
+
+
+@app.get("/champ_images/{name}")
+async def serve_image(name: str):
+    if "." in name:
+        name = name.rsplit(".", 1)[0]
+    candidates = [name, RU_TO_EN.get(name, name)]
+
+    for cand in candidates:
+        for ext in [".png", ".PNG", ".jpg", ".JPG", ".jpeg", ".webp"]:
+            p = CHAMP_IMAGES_DIR / f"{cand}{ext}"
+            if p.is_file():
+                return FileResponse(p)
+
+    if CHAMP_IMAGES_DIR.is_dir():
+        lower_set = {c.lower() for c in candidates}
+        for f in CHAMP_IMAGES_DIR.iterdir():
+            if f.is_file() and f.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
+                if f.stem.lower() in lower_set:
+                    return FileResponse(f)
+
+    return Response(content=PLACEHOLDER_PNG, media_type="image/png")
+
+
+LANDING_HTML = """<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>LoL Custom Drafter</title>
+<style>
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#1a1a1a;color:#eee;font-family:system-ui,sans-serif;}
+.box{text-align:center;padding:40px 48px;background:#2b2b2b;border-radius:16px;box-shadow:0 8px 32px rgba(0,0,0,.6);max-width:480px;}
+h1{margin:0 0 16px;font-size:28px;}
+p{color:#888;margin-bottom:28px;line-height:1.5;}
+button{background:#1f538d;color:white;border:none;padding:14px 36px;border-radius:8px;font-size:16px;font-weight:bold;cursor:pointer;transition:background .15s;}
+button:hover{background:#2a6fb8;}
+</style>
+</head>
+<body>
+<div class="box">
+<h1>🎮 LoL Custom Drafter</h1>
+<p>Создай комнату, скинь ссылку друзьям — они увидят все изменения в реальном времени: баны, свапы ролей, пики игроков.</p>
+<button onclick="createRoom()">Создать комнату</button>
+</div>
+<script>
+async function createRoom(){
+  const r = await fetch('/api/rooms',{method:'POST'});
+  const j = await r.json();
+  location.href='/room/'+j.room_id;
+}
+</script>
+</body>
+</html>"""
+
+
+ROOM_HTML = """<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LoL Drafter</title>
+<style>
+*{box-sizing:border-box;}
+body{margin:0;background:#1a1a1a;color:#eee;font-family:system-ui,sans-serif;}
+.container{display:grid;grid-template-columns:320px 1fr;min-height:100vh;}
+.sidebar{background:#2b2b2b;padding:20px;overflow-y:auto;border-right:1px solid #333;}
+.sidebar h2{margin:0 0 4px;}
+.room-id{color:#666;font-size:11px;font-family:monospace;margin-bottom:16px;word-break:break-all;}
+.main{padding:24px;overflow-y:auto;}
+.team{border:2px solid #1f538d;border-radius:12px;padding:12px;background:#242424;}
+.team.red{border-color:#8b1a1a;}
+.team-title{margin:0 0 12px;text-align:center;font-size:20px;}
+.team .team-title{color:#4a9eff;}
+.team.red .team-title{color:#ff4a4a;}
+.card{background:#2b2b2b;padding:10px;border-radius:10px;margin:8px 0;display:flex;gap:10px;align-items:center;min-height:60px;}
+.role-btn{background:#3a3a3a;color:white;border:none;padding:8px 12px;border-radius:8px;cursor:pointer;min-width:96px;font-weight:bold;font-size:12px;transition:background .15s;}
+.role-btn:hover{background:#1f538d;}
+.player-name{flex:1;font-weight:bold;font-size:15px;overflow:hidden;text-overflow:ellipsis;}
+.champs{display:flex;gap:8px;}
+.champ-slot{text-align:center;cursor:pointer;user-select:none;position:relative;transition:transform .1s;}
+.champ-slot:hover{transform:scale(1.05);}
+.champ-slot img{width:64px;height:64px;border-radius:6px;display:block;background:#333;}
+.champ-slot.banned img{opacity:.35;filter:grayscale(.6);}
+.champ-slot.banned::after{content:"✕";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);color:#ff2828;font-size:36px;font-weight:bold;text-shadow:0 0 4px #000;pointer-events:none;}
+.champ-name{font-size:10px;margin-top:2px;max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#aaa;}
+.lbl{display:block;margin:10px 0 4px;font-size:13px;font-weight:bold;}
+.sel{width:100%;padding:8px;background:#1a1a1a;color:white;border:1px solid #444;border-radius:6px;}
+textarea{width:100%;background:#1a1a1a;color:white;border:1px solid #444;border-radius:6px;padding:8px;font-family:monospace;font-size:12px;resize:vertical;}
+.btn-primary{background:#1f538d;color:white;border:none;padding:12px;border-radius:8px;width:100%;cursor:pointer;font-weight:bold;font-size:14px;margin-top:16px;transition:background .15s;}
+.btn-primary:hover{background:#2a6fb8;}
+.btn-danger{background:#8b0000;color:white;border:none;padding:10px;border-radius:8px;width:100%;cursor:pointer;font-weight:bold;margin-top:8px;transition:background .15s;}
+.btn-danger:hover{background:#b22222;}
+.btn-secondary{background:#444;color:white;border:none;padding:10px;border-radius:8px;width:100%;cursor:pointer;margin-top:8px;transition:background .15s;}
+.btn-secondary:hover{background:#555;}
+.btn-option{display:block;width:100%;background:#3a3a3a;color:white;border:none;padding:10px 14px;border-radius:6px;margin:4px 0;cursor:pointer;text-align:left;font-size:13px;transition:background .15s;}
+.btn-option:hover{background:#1f538d;}
+.hint{color:#666;font-size:11px;margin:10px 0 0;line-height:1.4;}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.75);display:none;align-items:center;justify-content:center;z-index:100;}
+.modal.open{display:flex;}
+.modal-content{background:#2b2b2b;padding:24px;border-radius:12px;min-width:320px;max-width:90vw;}
+.modal-content h3{margin:0 0 12px;}
+.team-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px;}
+@media(max-width:900px){.container{grid-template-columns:1fr;}.team-grid{grid-template-columns:1fr;}}
+</style>
+</head>
+<body>
+<div class="container">
+<div class="sidebar">
+<h2>🎮 LoL Drafter</h2>
+<div class="room-id">Комната: __ROOM_ID__</div>
+<button class="btn-secondary" onclick="copyLink()">📋 Скопировать ссылку</button>
+<div id="controls" style="margin-top:16px;"></div>
+</div>
+<div class="main">
+<div id="board">Загрузка...</div>
+</div>
+</div>
+
+<div class="modal" id="roleModal">
+<div class="modal-content">
+<h3>Выбери роль</h3>
+<div id="roleOptions"></div>
+<button class="btn-secondary" onclick="closeRoleModal()">Отмена</button>
+</div>
+</div>
+
+<script>
+const ROOM_ID = "__ROOM_ID__";
+const ROLES = ["Топ","Лес","Мид","Адк","Поддержка"];
+const RU_TO_EN = __RU_TO_EN_JSON__;
+let state = null;
+let ws = null;
+let reconnectTimer = null;
+
+function esc(s){return String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+
+function imgUrl(ru){
+  const api = (RU_TO_EN[ru]||ru).replace(/[\\s'.]/g,'');
+  return `/champ_images/${encodeURIComponent(api)}.png`;
+}
+
+function connect(){
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  ws = new WebSocket(`${proto}//${location.host}/ws/${ROOM_ID}`);
+  ws.onmessage = (e)=>{
+    try{
+      const msg = JSON.parse(e.data);
+      if(msg.type === 'state'){state = msg.data; render();}
+    }catch(err){console.error(err);}
+  };
+  ws.onclose = ()=>{
+    document.getElementById('board').innerHTML = '<div style="padding:40px;color:#888;text-align:center;">🔄 Переподключение...</div>';
+    if(reconnectTimer) clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(connect, 1500);
+  };
+  ws.onerror = ()=>{try{ws.close();}catch(e){}};
+}
+
+function send(action){
+  if(ws && ws.readyState === 1) ws.send(JSON.stringify(action));
+}
+
+function copyLink(){
+  navigator.clipboard.writeText(location.href).then(()=>alert('Ссылка скопирована!')).catch(()=>prompt('Скопируй:', location.href));
+}
+
+function renderControls(){
+  const el = document.getElementById('controls');
+  let html = '';
+
+  if(state.phase === 'setup'){
+    html += '<label class="lbl">Игроки (ровно 10, по одному в строке):</label>';
+    html += '<textarea id="playersInput" rows="12" placeholder="Игрок 1&#10;Игрок 2&#10;...&#10;Игрок 10"></textarea>';
+    html += '<label class="lbl">Режим:</label>';
+    html += '<select id="modeInput" class="sel">';
+    html += '<option value="classic">Классика (только команды)</option>';
+    html += '<option value="random_3">Рандом 3 героев</option>';
+    html += '</select>';
+    html += '<label class="lbl">Тип драфта:</label>';
+    html += '<select id="draftTypeInput" class="sel">';
+    html += '<option value="snake">Змейка (1-2-2-2-2-1)</option>';
+    html += '<option value="one_by_one">По одному</option>';
+    html += '<option value="random">Случайно (без капитанов)</option>';
+    html += '</select>';
+    html += '<button class="btn-primary" onclick="startDraft()">🚀 НАЧАТЬ ДРАФТ</button>';
+    html += '<p class="hint">Первые два игрока станут капитанами.</p>';
+  } else if(state.phase === 'drafting'){
+    const turn = state.draft_sequence[state.turn_idx];
+    const name = turn === 'A' ? '🔵 Team 1' : '🔴 Team 2';
+    const color = turn === 'A' ? '#4a9eff' : '#ff4a4a';
+    html += `<h3 style="color:${color};margin-top:0;">Ход: ${name}</h3>`;
+    html += '<label class="lbl">Пул игроков:</label>';
+    for(const p of state.available_players){
+      html += `<button class="btn-option" data-player="${esc(p)}" onclick="pick(this)">${esc(p)}</button>`;
     }
-    for k, v in defaults.items():
-        if k not in st.session_state:
-            st.session_state[k] = v
+  } else if(state.phase === 'results'){
+    html += `<p style="color:#888;font-size:12px;">📜 История рероллов: ${state.rolled_history.length} героев</p>`;
+    if(state.mode === 'random_3'){
+      html += '<button class="btn-danger" onclick="reroll(true)">🎲 Реролл ролей и героев</button>';
+      html += '<button class="btn-secondary" onclick="reroll(false)">🔄 Реролл героев</button>';
+    }
+    if(state.last_fallback){
+      html += '<p style="color:#FF6347;font-size:11px;">⚠️ Пул истории почти исчерпан</p>';
+    }
+    html += '<p class="hint">Клик по герою — забанить/разбанить. Кнопка роли — поменять позиции.</p>';
+  }
 
+  html += '<button class="btn-secondary" style="margin-top:20px;" onclick="resetAll()">❌ Сброс</button>';
+  el.innerHTML = html;
+}
 
-init_state()
+function renderBoard(){
+  const el = document.getElementById('board');
+  el.innerHTML = `<div class="team-grid">${renderTeamBox('A','🔵 Team 1','')}${renderTeamBox('B','🔴 Team 2','red')}</div>`;
+}
 
+function renderTeamBox(teamKey, title, extraCls){
+  const team = teamKey === 'A' ? state.team_a : state.team_b;
+  const champs = (state.champs && state.champs[teamKey]) || [];
+  const showChamps = state.phase === 'results' && state.mode === 'random_3' && champs.length > 0;
 
-def reset_all():
-    for k in list(st.session_state.keys()):
-        del st.session_state[k]
-    init_state()
+  let html = `<div class="team ${extraCls}"><h2 class="team-title">${title}</h2>`;
+  for(let i=0;i<5;i++){
+    const player = team[i];
+    html += '<div class="card">';
+    html += `<button class="role-btn" data-team="${teamKey}" data-idx="${i}" onclick="openRoleModal(this)">${ROLES[i]}</button>`;
+    html += `<div class="player-name">${player ? esc(player) : '<span style="color:#666;">—</span>'}</div>`;
 
+    if(showChamps && champs[i] && champs[i].length){
+      html += '<div class="champs">';
+      for(const champ of champs[i]){
+        const isBanned = state.banned.includes(champ);
+        html += `<div class="champ-slot ${isBanned?'banned':''}" data-champ="${esc(champ)}" onclick="toggleBan(this)" title="${esc(champ)}">`;
+        html += `<img src="${imgUrl(champ)}" alt="${esc(champ)}" onerror="this.style.visibility='hidden'">`;
+        html += `<div class="champ-name">${esc(champ)}</div>`;
+        html += '</div>';
+      }
+      html += '</div>';
+    }
+    html += '</div>';
+  }
+  html += '</div>';
+  return html;
+}
 
-# ================= CORE LOGIC =================
-def change_role(team_key, from_idx, new_role):
-    to_idx = ROLES.index(new_role)
-    if to_idx == from_idx:
-        return
-    team = st.session_state.team_a if team_key == "A" else st.session_state.team_b
-    team[from_idx], team[to_idx] = team[to_idx], team[from_idx]
-    rd = st.session_state.roles_data[team_key]
-    if rd and from_idx < len(rd) and to_idx < len(rd):
-        rd[from_idx]["player"], rd[to_idx]["player"] = rd[to_idx]["player"], rd[from_idx]["player"]
+function render(){
+  if(!state) return;
+  renderControls();
+  renderBoard();
+}
 
+function startDraft(){
+  const raw = document.getElementById('playersInput').value;
+  const players = raw.split(String.fromCharCode(10)).map(x=>x.trim()).filter(x=>x);
+  if(players.length !== 10){alert(`Нужно ровно 10 игроков (сейчас ${players.length})`); return;}
+  const mode = document.getElementById('modeInput').value;
+  const draft_type = document.getElementById('draftTypeInput').value;
+  send({action:'start_draft', players, mode, draft_type});
+}
 
-def toggle_ban(champ):
-    if champ in st.session_state.banned:
-        st.session_state.banned.remove(champ)
-    else:
-        st.session_state.banned.add(champ)
+function pick(el){ send({action:'pick', player:el.dataset.player}); }
 
+function toggleBan(el){
+  const champ = el.dataset.champ;
+  const isBanned = state.banned.includes(champ);
+  send({action:'set_ban', champ, banned:!isBanned});
+}
 
-def start_draft(players, cap1, cap2):
-    dtype = st.session_state.draft_type
-    if dtype == "random":
-        random.shuffle(players)
-        st.session_state.team_a = list(players[:5])
-        st.session_state.team_b = list(players[5:10])
-        st.session_state.available_players = []
-        st.session_state.phase = "results"
-        finish_draft()
-        return
+function openRoleModal(el){
+  const teamKey = el.dataset.team;
+  const idx = parseInt(el.dataset.idx);
+  const team = teamKey === 'A' ? state.team_a : state.team_b;
+  let html = `<p style="color:#888;margin-top:0;">Игрок: <b>${team[idx] ? esc(team[idx]) : '—'}</b></p>`;
+  for(const role of ROLES){
+    html += `<button class="btn-option" data-team="${teamKey}" data-idx="${idx}" data-role="${esc(role)}" onclick="swapRole(this)">${role}</button>`;
+  }
+  document.getElementById('roleOptions').innerHTML = html;
+  document.getElementById('roleModal').classList.add('open');
+}
 
-    if cap1 == cap2:
-        st.error("Капитаны должны различаться")
-        return
+function closeRoleModal(){ document.getElementById('roleModal').classList.remove('open'); }
 
-    available = [p for p in players if p not in (cap1, cap2)]
-    st.session_state.team_a = [cap1, None, None, None, None]
-    st.session_state.team_b = [cap2, None, None, None, None]
-    st.session_state.available_players = available
-    st.session_state.draft_sequence = (
-        ["A", "B", "B", "A", "A", "B", "B", "A"] if dtype == "snake"
-        else ["A", "B", "A", "B", "A", "B", "A", "B"]
-    )
-    st.session_state.turn_idx = 0
-    st.session_state.phase = "drafting"
+function swapRole(el){
+  send({action:'swap_role', team:el.dataset.team, from_index:parseInt(el.dataset.idx), to_role:el.dataset.role});
+  closeRoleModal();
+}
 
+function reroll(roles){ send({action:'reroll', roles}); }
+function resetAll(){ if(confirm('Сбросить всё?')) send({action:'reset'}); }
 
-def make_pick(player):
-    team_key = st.session_state.draft_sequence[st.session_state.turn_idx]
-    team = st.session_state.team_a if team_key == "A" else st.session_state.team_b
-    for i in range(5):
-        if team[i] is None:
-            team[i] = player
-            break
-    st.session_state.available_players.remove(player)
-    st.session_state.turn_idx += 1
-    if st.session_state.turn_idx >= len(st.session_state.draft_sequence):
-        finish_draft()
-
-
-def finish_draft():
-    st.session_state.phase = "results"
-    if st.session_state.mode == "random_3":
-        assign_champs(reroll_roles=False)
-
-
-def assign_champs(reroll_roles=False):
-    team_a = list(st.session_state.team_a)
-    team_b = list(st.session_state.team_b)
-    if reroll_roles:
-        random.shuffle(team_a)
-        random.shuffle(team_b)
-        st.session_state.team_a = team_a
-        st.session_state.team_b = team_b
-
-    st.session_state.used_champions = set()
-    st.session_state.banned = set()
-    st.session_state.roles_data = {"A": [], "B": []}
-
-    fallback = False
-    for team_key, team in (("A", team_a), ("B", team_b)):
-        for i, player in enumerate(team):
-            role = ROLES[i]
-            avail = [c for c in CHAMPIONS_BY_ROLE[role]
-                     if c not in st.session_state.used_champions
-                     and c not in st.session_state.rolled_history]
-            if len(avail) < 3:
-                avail = [c for c in CHAMPIONS_BY_ROLE[role]
-                         if c not in st.session_state.used_champions]
-                fallback = True
-                if len(avail) < 3:
-                    avail = list(CHAMPIONS_BY_ROLE[role])
-            random.shuffle(avail)
-            champs = avail[:3]
-            for c in champs:
-                st.session_state.used_champions.add(c)
-                st.session_state.rolled_history.add(c)
-            st.session_state.roles_data[team_key].append(
-                {"player": player, "role": role, "champs": champs}
-            )
-    st.session_state.last_fallback = fallback
-
-
-# ================= UI =================
-def render_slot(team_key, idx, show_champs=False):
-    team = st.session_state.team_a if team_key == "A" else st.session_state.team_b
-    player = team[idx] if idx < len(team) else None
-    rd = st.session_state.roles_data[team_key]
-
-    with st.container(border=True):
-        col_role, col_name = st.columns([1, 2])
-        with col_role:
-            if st.button(f"🎭 {ROLES[idx]}", key=f"rb_{team_key}_{idx}", use_container_width=True):
-                st.session_state.pending_change = (team_key, idx)
-                st.rerun()
-        with col_name:
-            st.markdown(f"**{player if player else ':gray[—]'}**")
-
-        if show_champs and rd and idx < len(rd):
-            cols = st.columns(3)
-            for j, champ in enumerate(rd[idx]["champs"]):
-                with cols[j]:
-                    banned = champ in st.session_state.banned
-                    st.image(get_champ_image(champ, banned), width=96)
-                    if st.button("↩️" if banned else "🚫",
-                                 key=f"ban_{team_key}_{idx}_{j}",
-                                 use_container_width=True):
-                        toggle_ban(champ)
-                        st.rerun()
-                    st.caption(champ)
-
-
-def render_role_picker():
-    pending = st.session_state.get("pending_change")
-    if not pending:
-        return
-    tk, idx = pending
-    st.warning(f"Выбери новую роль для слота {idx + 1} ({ROLES[idx]})")
-    cols = st.columns(6)
-    for j, role in enumerate(ROLES):
-        if cols[j].button(role, key=f"roleopt_{tk}_{idx}_{j}", use_container_width=True):
-            change_role(tk, idx, role)
-            st.session_state.pending_change = None
-            st.rerun()
-    if cols[5].button("✖ Отмена", key=f"cancel_{tk}_{idx}", use_container_width=True):
-        st.session_state.pending_change = None
-        st.rerun()
-
-
-# ================= SIDEBAR =================
-with st.sidebar:
-    st.title("⚙️ Настройки")
-    st.session_state.mode = st.radio(
-        "Режим игры", ["classic", "random_3"],
-        format_func=lambda x: "Классика (только команды)" if x == "classic" else "Рандом 3 героев",
-    )
-    st.session_state.draft_type = st.radio(
-        "Тип драфта", ["snake", "one_by_one", "random"],
-        format_func=lambda x: {"snake": "Змейка (1-2-2-2-2-1)",
-                               "one_by_one": "По одному",
-                               "random": "Случайно (без капитанов)"}[x],
-    )
-    st.caption(f"📜 История рероллов: {len(st.session_state.rolled_history)} героев")
-
-    if st.session_state.phase == "results" and st.session_state.mode == "random_3":
-        if st.button("🎲 Реролл ролей и героев", use_container_width=True):
-            assign_champs(reroll_roles=True)
-            st.rerun()
-        if st.button("🔄 Реролл только героев", use_container_width=True):
-            assign_champs(reroll_roles=False)
-            st.rerun()
-
-    if st.button("❌ Сброс", use_container_width=True):
-        reset_all()
-        st.rerun()
-
-
-# ================= MAIN =================
-if st.session_state.phase == "setup":
-    st.header("🚀 Настройка драфта")
-    st.caption("⚠️ В браузере OCR скриншота недоступен — вставь ники руками (по одному в строке).")
-    players_text = st.text_area(
-        "Игроки (ровно 10):", height=250,
-        placeholder="Игрок 1\nИгрок 2\n...",
-    )
-    players = [p.strip() for p in players_text.split("\n") if p.strip()]
-    st.caption(f"Найдено игроков: **{len(players)}/10**")
-
-    if len(players) == 10 and st.session_state.draft_type != "random":
-        random_caps = st.checkbox("Выбрать капитанов случайно")
-        if random_caps:
-            shuffled = players.copy()
-            random.shuffle(shuffled)
-            cap1, cap2 = shuffled[0], shuffled[1]
-            st.info(f"🔵 {cap1}  vs  🔴 {cap2}")
-        else:
-            c1, c2 = st.columns(2)
-            with c1:
-                cap1 = st.selectbox("Капитан 1 (Синие)", players, index=0, key="cap1")
-            with c2:
-                cap2 = st.selectbox("Капитан 2 (Красные)", players, index=1, key="cap2")
-    else:
-        cap1 = cap2 = None
-
-    if len(players) == 10 and st.button("🚀 НАЧАТЬ ДРАФТ", type="primary", use_container_width=True):
-        start_draft(players, cap1, cap2)
-        st.rerun()
-
-
-elif st.session_state.phase == "drafting":
-    render_role_picker()
-    turn = st.session_state.draft_sequence[st.session_state.turn_idx]
-    team_name = "🔵 Team 1 (Синие)" if turn == "A" else "🔴 Team 2 (Красные)"
-    st.subheader(f"Ход команды {team_name}")
-
-    col_a, col_pool, col_b = st.columns([2, 1.5, 2])
-    with col_a:
-        st.markdown("### 🔵 Team 1")
-        for i in range(5):
-            render_slot("A", i)
-    with col_pool:
-        st.markdown("### ⏳ Пул игроков")
-        for p in st.session_state.available_players:
-            if st.button(p, key=f"pick_{p}", use_container_width=True):
-                make_pick(p)
-                st.rerun()
-    with col_b:
-        st.markdown("### 🔴 Team 2")
-        for i in range(5):
-            render_slot("B", i)
-
-
-elif st.session_state.phase == "results":
-    render_role_picker()
-
-    if st.session_state.mode == "random_3":
-        if st.session_state.last_fallback:
-            st.warning("⚠️ Пул истории почти исчерпан — возможны повторы из истории")
-        else:
-            st.success("🎲 Герои распределены! Клик по 🚫 — забанить/разбанить чемпиона.")
-    else:
-        st.success("✅ Драфт классики завершён. Команды сформированы.")
-
-    col_a, col_b = st.columns(2)
-    with col_a:
-        st.markdown("### 🔵 Team 1")
-        for i in range(5):
-            render_slot("A", i, show_champs=(st.session_state.mode == "random_3"))
-    with col_b:
-        st.markdown("### 🔴 Team 2")
-        for i in range(5):
-            render_slot("B", i, show_champs=(st.session_state.mode == "random_3"))
+connect();
+</script>
+</body>
+</html>"""
