@@ -35,7 +35,9 @@ PLACEHOLDER_PNG = _buf.getvalue()
 class Room:
     def __init__(self, room_id: str):
         self.room_id = room_id
+        self.admin_token = uuid.uuid4().hex
         self.clients: Set[WebSocket] = set()
+        self.admins: Set[WebSocket] = set()
         self.state = {
             "phase": "setup",
             "team_a": [None] * 5,
@@ -61,6 +63,7 @@ class Room:
                 dead.append(ws)
         for ws in dead:
             self.clients.discard(ws)
+            self.admins.discard(ws)
 
 
 rooms: Dict[str, Room] = {}
@@ -216,9 +219,15 @@ def _reset(state: dict):
     })
 
 
-async def handle_action(room: Room, data: dict):
+async def handle_action(room: Room, ws: WebSocket, data: dict):
     action = data.get("action")
     state = room.state
+    is_admin = ws in room.admins
+
+    # Проверка прав: старт, пики, реролл и сброс — только для админа
+    if action in ["start_draft", "pick", "reroll", "reset"]:
+        if not is_admin:
+            return
 
     if action == "start_draft":
         _start_draft(state, data)
@@ -246,8 +255,8 @@ async def index():
 @app.post("/api/rooms")
 async def create_room():
     room_id = uuid.uuid4().hex[:8]
-    get_or_create_room(room_id)
-    return {"room_id": room_id}
+    room = get_or_create_room(room_id)
+    return {"room_id": room_id, "admin_token": room.admin_token}
 
 
 @app.get("/room/{room_id}")
@@ -259,24 +268,33 @@ async def room_page(room_id: str):
 
 
 @app.websocket("/ws/{room_id}")
-async def ws_endpoint(ws: WebSocket, room_id: str):
+async def ws_endpoint(ws: WebSocket, room_id: str, admin: str = None):
     await ws.accept()
     room = get_or_create_room(room_id)
+    
+    if admin and admin == room.admin_token:
+        room.admins.add(ws)
+    
     room.clients.add(ws)
     try:
         await ws.send_json({"type": "state", "data": room.state})
         while True:
             data = await ws.receive_json()
-            await handle_action(room, data)
+            await handle_action(room, ws, data)
     except WebSocketDisconnect:
         pass
     except Exception:
         pass
     finally:
         room.clients.discard(ws)
+        room.admins.discard(ws)
 
 
-@app.get("/champ_images/{name}")
+@app.head("/")
+async def head_root():
+    return Response(status_code=200)
+
+
 @app.get("/champ_images/{name}")
 async def serve_image(name: str):
     if "." in name:
@@ -285,17 +303,14 @@ async def serve_image(name: str):
     candidates = set()
     candidates.add(name)
     
-    # Если это русское имя — добавляем английское
     if name in RU_TO_EN:
         candidates.add(RU_TO_EN[name])
     else:
-        # Если английское — ищем русское
         for ru, en in RU_TO_EN.items():
             if en.lower() == name.lower():
                 candidates.add(ru)
                 break
     
-    # Делаем варианты: с пробелами, без пробелов, с апострофами, без
     variants = set()
     for c in candidates:
         variants.add(c)
@@ -305,18 +320,14 @@ async def serve_image(name: str):
         variants.add(c.replace(" ", "").replace("'", ""))
         variants.add(c.replace(" ", "_").replace("'", ""))
         
-    # 1. Прямой поиск по файлам
     for v in variants:
         for ext in [".png", ".PNG", ".jpg", ".JPG", ".jpeg", ".webp"]:
             p = CHAMP_IMAGES_DIR / f"{v}{ext}"
             if p.is_file():
                 return FileResponse(p)
 
-    # 2. Нечёткий поиск (если прямой не сработал)
     if CHAMP_IMAGES_DIR.is_dir():
-        # Приводим все варианты к нижнему регистру и убираем пробелы/апострофы
         norm_variants = {v.lower().replace(" ", "").replace("'", "") for v in variants}
-        
         for f in CHAMP_IMAGES_DIR.iterdir():
             if f.is_file() and f.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
                 norm_stem = f.stem.lower().replace(" ", "").replace("'", "")
@@ -343,14 +354,14 @@ button:hover{background:#2a6fb8;}
 <body>
 <div class="box">
 <h1>🎮 LoL Custom Drafter</h1>
-<p>Создай комнату, скинь ссылку друзьям — они увидят все изменения в реальном времени: баны, свапы ролей, пики игроков.</p>
+<p>Создай комнату, скинь ссылку друзьям. Только ты сможешь настраивать драфт, а друзья — менять роли и банить героев.</p>
 <button onclick="createRoom()">Создать комнату</button>
 </div>
 <script>
 async function createRoom(){
   const r = await fetch('/api/rooms',{method:'POST'});
   const j = await r.json();
-  location.href='/room/'+j.room_id;
+  location.href='/room/'+j.room_id+'?admin='+j.admin_token;
 }
 </script>
 </body>
@@ -412,7 +423,7 @@ textarea{width:100%;background:#1a1a1a;color:white;border:1px solid #444;border-
 <div class="sidebar">
 <h2>🎮 LoL Drafter</h2>
 <div class="room-id">Комната: __ROOM_ID__</div>
-<button class="btn-secondary" onclick="copyLink()">📋 Скопировать ссылку</button>
+<button class="btn-secondary" onclick="copyLink()">📋 Скопировать ссылку для друзей</button>
 <div id="controls" style="margin-top:16px;"></div>
 </div>
 <div class="main">
@@ -432,6 +443,11 @@ textarea{width:100%;background:#1a1a1a;color:white;border:1px solid #444;border-
 const ROOM_ID = "__ROOM_ID__";
 const ROLES = ["Топ","Лес","Мид","Адк","Поддержка"];
 const RU_TO_EN = __RU_TO_EN_JSON__;
+
+const urlParams = new URLSearchParams(location.search);
+const ADMIN_TOKEN = urlParams.get('admin') || '';
+const IS_ADMIN = ADMIN_TOKEN !== '';
+
 let state = null;
 let ws = null;
 let reconnectTimer = null;
@@ -444,7 +460,8 @@ function imgUrl(ru){
 
 function connect(){
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  ws = new WebSocket(`${proto}//${location.host}/ws/${ROOM_ID}`);
+  const wsUrl = `${proto}//${location.host}/ws/${ROOM_ID}` + (ADMIN_TOKEN ? `?admin=${ADMIN_TOKEN}` : '');
+  ws = new WebSocket(wsUrl);
   ws.onmessage = (e)=>{
     try{
       const msg = JSON.parse(e.data);
@@ -464,7 +481,10 @@ function send(action){
 }
 
 function copyLink(){
-  navigator.clipboard.writeText(location.href).then(()=>alert('Ссылка скопирована!')).catch(()=>prompt('Скопируй:', location.href));
+  const plainUrl = location.protocol + '//' + location.host + '/room/' + ROOM_ID;
+  navigator.clipboard.writeText(plainUrl)
+    .then(()=>alert('Ссылка для друзей скопирована! (у них не будет прав на старт и пики)'))
+    .catch(()=>prompt('Скопируй ссылку для друзей:', plainUrl));
 }
 
 function renderControls(){
@@ -472,43 +492,56 @@ function renderControls(){
   let html = '';
 
   if(state.phase === 'setup'){
-    html += '<label class="lbl">Игроки (ровно 10, по одному в строке):</label>';
-    html += '<textarea id="playersInput" rows="12" placeholder="Игрок 1&#10;Игрок 2&#10;...&#10;Игрок 10"></textarea>';
-    html += '<label class="lbl">Режим:</label>';
-    html += '<select id="modeInput" class="sel">';
-    html += '<option value="classic">Классика (только команды)</option>';
-    html += '<option value="random_3">Рандом 3 героев</option>';
-    html += '</select>';
-    html += '<label class="lbl">Тип драфта:</label>';
-    html += '<select id="draftTypeInput" class="sel">';
-    html += '<option value="snake">Змейка (1-2-2-2-2-1)</option>';
-    html += '<option value="one_by_one">По одному</option>';
-    html += '<option value="random">Случайно (без капитанов)</option>';
-    html += '</select>';
-    html += '<button class="btn-primary" onclick="startDraft()">🚀 НАЧАТЬ ДРАФТ</button>';
-    html += '<p class="hint">Первые два игрока станут капитанами.</p>';
+    if(!IS_ADMIN){
+      html += '<p class="hint" style="color:#aaa;">Ожидание, пока создатель комнаты настроит и запустит драфт...</p>';
+    } else {
+      html += '<label class="lbl">Игроки (ровно 10, по одному в строке):</label>';
+      html += '<textarea id="playersInput" rows="12" placeholder="Игрок 1&#10;Игрок 2&#10;...&#10;Игрок 10"></textarea>';
+      html += '<label class="lbl">Режим:</label>';
+      html += '<select id="modeInput" class="sel">';
+      html += '<option value="classic">Классика (только команды)</option>';
+      html += '<option value="random_3">Рандом 3 героев</option>';
+      html += '</select>';
+      html += '<label class="lbl">Тип драфта:</label>';
+      html += '<select id="draftTypeInput" class="sel">';
+      html += '<option value="snake">Змейка (1-2-2-2-2-1)</option>';
+      html += '<option value="one_by_one">По одному</option>';
+      html += '<option value="random">Случайно (без капитанов)</option>';
+      html += '</select>';
+      html += '<button class="btn-primary" onclick="startDraft()">🚀 НАЧАТЬ ДРАФТ</button>';
+      html += '<p class="hint">Первые два игрока станут капитанами.</p>';
+    }
   } else if(state.phase === 'drafting'){
     const turn = state.draft_sequence[state.turn_idx];
     const name = turn === 'A' ? '🔵 Team 1' : '🔴 Team 2';
     const color = turn === 'A' ? '#4a9eff' : '#ff4a4a';
     html += `<h3 style="color:${color};margin-top:0;">Ход: ${name}</h3>`;
-    html += '<label class="lbl">Пул игроков:</label>';
-    for(const p of state.available_players){
-      html += `<button class="btn-option" data-player="${esc(p)}" onclick="pick(this)">${esc(p)}</button>`;
+    
+    if(IS_ADMIN){
+      html += '<label class="lbl">Пул игроков:</label>';
+      for(const p of state.available_players){
+        html += `<button class="btn-option" data-player="${esc(p)}" onclick="pick(this)">${esc(p)}</button>`;
+      }
+    } else {
+      html += '<p class="hint" style="color:#aaa;">Создатель комнаты выбирает игроков. Вы можете менять роли кнопками на карточках.</p>';
     }
   } else if(state.phase === 'results'){
     html += `<p style="color:#888;font-size:12px;">📜 История рероллов: ${state.rolled_history.length} героев</p>`;
-    if(state.mode === 'random_3'){
+    
+    if(IS_ADMIN && state.mode === 'random_3'){
       html += '<button class="btn-danger" onclick="reroll(true)">🎲 Реролл ролей и героев</button>';
       html += '<button class="btn-secondary" onclick="reroll(false)">🔄 Реролл героев</button>';
     }
+    
     if(state.last_fallback){
       html += '<p style="color:#FF6347;font-size:11px;">⚠️ Пул истории почти исчерпан</p>';
     }
     html += '<p class="hint">Клик по герою — забанить/разбанить. Кнопка роли — поменять позиции.</p>';
   }
 
-  html += '<button class="btn-secondary" style="margin-top:20px;" onclick="resetAll()">❌ Сброс</button>';
+  if(IS_ADMIN){
+    html += '<button class="btn-secondary" style="margin-top:20px;" onclick="resetAll()">❌ Сброс</button>';
+  }
   el.innerHTML = html;
 }
 
