@@ -188,17 +188,45 @@ def _swap_role(state: dict, team_key: str, from_idx: int, to_role: str):
     team[from_idx], team[to_idx] = team[to_idx], team[from_idx]
 
 
+def _find_champ_slot(state: dict, champ: str):
+    """Возвращает (team_key, slot_index), где лежит этот чемпион, или (None, None)."""
+    for team_key in ("A", "B"):
+        champs = state.get("champs", {}).get(team_key, [])
+        for i, slot_champs in enumerate(champs):
+            if champ in slot_champs:
+                return team_key, i
+    return None, None
+
+
 def _set_ban(state: dict, champ: str, banned: bool):
-    if banned and champ not in state["banned"]:
-        state["banned"].append(champ)
-    elif not banned and champ in state["banned"]:
-        state["banned"].remove(champ)
+    if banned:
+        # Снимаем бан с любого другого героя ЭТОГО ЖЕ игрока
+        team_key, slot_idx = _find_champ_slot(state, champ)
+        if team_key is not None:
+            slot_champs = set(state["champs"][team_key][slot_idx])
+            state["banned"] = [c for c in state["banned"] if c not in slot_champs]
+        if champ not in state["banned"]:
+            state["banned"].append(champ)
+    else:
+        if champ in state["banned"]:
+            state["banned"].remove(champ)
 
 
 def _reroll(state: dict, roles: bool):
-    if state["phase"] != "results" or state["mode"] != "random_3":
+    if state["phase"] != "results":
         return
-    _assign_champs(state, reroll_roles=roles)
+
+    # «Реролл всего» — перемешиваем игроков внутри команд (меняются роли),
+    # в рандом-режиме ещё и заново раздаём героев.
+    if roles:
+        random.shuffle(state["team_a"])
+        random.shuffle(state["team_b"])
+
+    if state["mode"] == "random_3":
+        _assign_champs(state, reroll_roles=False)
+    else:
+        # классика: героев нет, но баны на всякий случай чистим
+        state["banned"] = []
 
 
 def _reset(state: dict):
@@ -524,8 +552,23 @@ function renderControls(){
     } else {
       html += '<p class="hint" style="color:#aaa;">Создатель комнаты выбирает игроков. Вы можете менять роли кнопками на карточках.</p>';
     }
-  } else if(state.phase === 'results'){
-    html += `<p style="color:#888;font-size:12px;">📜 История рероллов: ${state.rolled_history.length} героев</p>`;
+   } else if(state.phase === 'results'){
+    if(state.mode === 'random_3'){
+      html += `<p style="color:#888;font-size:12px;">📜 История рероллов: ${state.rolled_history.length} героев</p>`;
+    }
+
+    if(IS_ADMIN){
+      html += '<button class="btn-danger" onclick="reroll(true)">🎲 Реролл всего</button>';
+      if(state.mode === 'random_3'){
+        html += '<button class="btn-secondary" onclick="reroll(false)">🔄 Реролл только героев</button>';
+      }
+    }
+
+    if(state.mode === 'random_3' && state.last_fallback){
+      html += '<p style="color:#FF6347;font-size:11px;">⚠️ Пул истории почти исчерпан</p>';
+    }
+    html += '<p class="hint">Клик по герою — забанить/разбанить (можно только одного из трёх). Кнопка роли — поменять позиции.</p>';
+  }
     
     if(IS_ADMIN && state.mode === 'random_3'){
       html += '<button class="btn-danger" onclick="reroll(true)">🎲 Реролл ролей и героев</button>';
