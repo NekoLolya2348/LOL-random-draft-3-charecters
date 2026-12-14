@@ -552,7 +552,7 @@ function renderControls(){
     } else {
       html += '<p class="hint" style="color:#aaa;">Создатель комнаты выбирает игроков. Вы можете менять роли кнопками на карточках.</p>';
     }
-   } else if(state.phase === 'results'){
+  } else if(state.phase === 'results'){
     if(state.mode === 'random_3'){
       html += `<p style="color:#888;font-size:12px;">📜 История рероллов: ${state.rolled_history.length} героев</p>`;
     }
@@ -568,17 +568,6 @@ function renderControls(){
       html += '<p style="color:#FF6347;font-size:11px;">⚠️ Пул истории почти исчерпан</p>';
     }
     html += '<p class="hint">Клик по герою — забанить/разбанить (можно только одного из трёх). Кнопка роли — поменять позиции.</p>';
-  }
-    
-    if(IS_ADMIN && state.mode === 'random_3'){
-      html += '<button class="btn-danger" onclick="reroll(true)">🎲 Реролл ролей и героев</button>';
-      html += '<button class="btn-secondary" onclick="reroll(false)">🔄 Реролл героев</button>';
-    }
-    
-    if(state.last_fallback){
-      html += '<p style="color:#FF6347;font-size:11px;">⚠️ Пул истории почти исчерпан</p>';
-    }
-    html += '<p class="hint">Клик по герою — забанить/разбанить. Кнопка роли — поменять позиции.</p>';
   }
 
   if(IS_ADMIN){
