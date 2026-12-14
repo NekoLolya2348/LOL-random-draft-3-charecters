@@ -447,7 +447,7 @@ ROOM_HTML = """<!DOCTYPE html>
 <style>
 *{box-sizing:border-box;}
 body{margin:0;background:#1a1a1a;color:#eee;font-family:system-ui,sans-serif;}
-.container{display:grid;grid-template-columns:320px 1fr;min-height:100vh;}
+.container{display:grid;grid-template-columns:340px 1fr;min-height:100vh;}
 .sidebar{background:#2b2b2b;padding:20px;overflow-y:auto;border-right:1px solid #333;}
 .sidebar h2{margin:0 0 4px;}
 .room-id{color:#666;font-size:11px;font-family:monospace;margin-bottom:16px;word-break:break-all;}
@@ -472,7 +472,8 @@ body{margin:0;background:#1a1a1a;color:#eee;font-family:system-ui,sans-serif;}
 .sel{width:100%;padding:8px;background:#1a1a1a;color:white;border:1px solid #444;border-radius:6px;}
 textarea{width:100%;background:#1a1a1a;color:white;border:1px solid #444;border-radius:6px;padding:8px;font-family:monospace;font-size:12px;resize:vertical;}
 .btn-primary{background:#1f538d;color:white;border:none;padding:12px;border-radius:8px;width:100%;cursor:pointer;font-weight:bold;font-size:14px;margin-top:16px;transition:background .15s;}
-.btn-primary:hover{background:#2a6fb8;}
+.btn-primary:hover:not(:disabled){background:#2a6fb8;}
+.btn-primary:disabled{background:#2a3a4a;color:#666;cursor:not-allowed;}
 .btn-danger{background:#8b0000;color:white;border:none;padding:10px;border-radius:8px;width:100%;cursor:pointer;font-weight:bold;margin-top:8px;transition:background .15s;}
 .btn-danger:hover{background:#b22222;}
 .btn-secondary{background:#444;color:white;border:none;padding:10px;border-radius:8px;width:100%;cursor:pointer;margin-top:8px;transition:background .15s;}
@@ -486,6 +487,26 @@ textarea{width:100%;background:#1a1a1a;color:white;border:1px solid #444;border-
 .modal-content h3{margin:0 0 12px;}
 .team-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px;}
 @media(max-width:900px){.container{grid-template-columns:1fr;}.team-grid{grid-template-columns:1fr;}}
+
+/* ===== Nick DB UI ===== */
+.nick-search{width:100%;padding:6px 10px;background:#1a1a1a;color:white;border:1px solid #444;border-radius:6px;font-size:12px;margin-bottom:8px;}
+.nick-count{font-size:14px;font-weight:bold;text-align:center;padding:8px;background:#1a1a1a;border-radius:6px;margin:0 0 8px;}
+.nick-list{max-height:240px;overflow-y:auto;border:1px solid #444;border-radius:6px;padding:4px;background:#1a1a1a;}
+.nick-row{display:flex;align-items:center;padding:3px 6px;border-radius:4px;}
+.nick-row:hover{background:#222;}
+.nick-label{flex:1;display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;min-width:0;}
+.nick-label input[type=checkbox]{margin:0;flex-shrink:0;cursor:pointer;}
+.nick-name{font-weight:bold;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.nick-meta{color:#666;font-size:11px;white-space:nowrap;flex-shrink:0;}
+.nick-del{background:transparent;border:none;color:#666;cursor:pointer;padding:2px 6px;font-size:14px;flex-shrink:0;}
+.nick-del:hover{color:#ff4444;}
+.nick-add{display:flex;gap:4px;margin:8px 0;}
+.nick-add input{flex:1;padding:8px;background:#1a1a1a;color:white;border:1px solid #444;border-radius:6px;font-size:12px;}
+.nick-add button{width:38px;padding:0;background:#1f538d;color:white;border:none;border-radius:6px;cursor:pointer;font-size:18px;font-weight:bold;}
+.nick-add button:hover{background:#2a6fb8;}
+.nick-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:6px 0;}
+.nick-actions .btn-secondary{margin:0;padding:8px;font-size:12px;}
+.nick-sep{border:none;border-top:1px solid #444;margin:16px 0;}
 </style>
 </head>
 <body>
@@ -522,12 +543,309 @@ let state = null;
 let ws = null;
 let reconnectTimer = null;
 
-function esc(s){return String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function esc(s){return String(s).replace(/[&<>"'`]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','`':'&#96;'}[c]));}
 
 function imgUrl(ru){
   return `/champ_images/${encodeURIComponent(ru)}.png`;
 }
 
+// ================= NICK DATABASE (localStorage) =================
+const NICK_DB_KEY = 'lol_drafter_nicks';
+const NICK_SEL_KEY = 'lol_drafter_selection';
+let nickDB = [];
+let selectedNicks = new Set();
+
+function loadNickDB(){
+  try{
+    const raw = localStorage.getItem(NICK_DB_KEY);
+    if(raw) nickDB = JSON.parse(raw);
+    if(!Array.isArray(nickDB)) nickDB = [];
+  }catch(e){ nickDB = []; }
+  nickDB = nickDB.map(n=>({
+    nick: String((n && n.nick) || '').trim(),
+    count: Number((n && n.count) || 0) || 0,
+    lastUsed: Number((n && n.lastUsed) || 0) || 0,
+  })).filter(n=>n.nick);
+  sortNicks();
+}
+
+function loadSelection(){
+  try{
+    const raw = sessionStorage.getItem(NICK_SEL_KEY);
+    if(raw){
+      const arr = JSON.parse(raw);
+      if(Array.isArray(arr)){
+        const norm = new Set();
+        for(const nick of arr){
+          const e = findNick(nick);
+          if(e) norm.add(e.nick);
+        }
+        selectedNicks = norm;
+      }
+    }
+  }catch(e){ selectedNicks = new Set(); }
+}
+
+function saveNickDB(){
+  try{ localStorage.setItem(NICK_DB_KEY, JSON.stringify(nickDB)); }catch(e){}
+}
+
+function saveSelection(){
+  try{ sessionStorage.setItem(NICK_SEL_KEY, JSON.stringify(Array.from(selectedNicks))); }catch(e){}
+}
+
+function sortNicks(){
+  nickDB.sort((a,b)=>{
+    if(b.count !== a.count) return b.count - a.count;
+    if(b.lastUsed !== a.lastUsed) return b.lastUsed - a.lastUsed;
+    return a.nick.localeCompare(b.nick, 'ru');
+  });
+}
+
+function findNick(nick){
+  const norm = String(nick).trim().toLowerCase();
+  return nickDB.find(n=>n.nick.toLowerCase() === norm);
+}
+
+function addOrGetNick(nick){
+  const trimmed = String(nick).trim();
+  if(!trimmed) return null;
+  const existing = findNick(trimmed);
+  if(existing) return existing;
+  const entry = { nick: trimmed, count: 0, lastUsed: 0 };
+  nickDB.push(entry);
+  saveNickDB();
+  sortNicks();
+  return entry;
+}
+
+function bumpNickCounts(nicks){
+  const now = Date.now();
+  const seen = new Set();
+  for(const nick of nicks){
+    const e = findNick(nick);
+    if(e && !seen.has(e.nick.toLowerCase())){
+      e.count += 1;
+      e.lastUsed = now;
+      seen.add(e.nick.toLowerCase());
+    }
+  }
+  saveNickDB();
+  sortNicks();
+}
+
+function timeAgo(ts){
+  const diff = Date.now() - ts;
+  const d = Math.floor(diff / 86400000);
+  if(d <= 0) return 'сегодня';
+  if(d === 1) return 'вчера';
+  if(d < 30) return `${d} дн. назад`;
+  const m = Math.floor(d / 30);
+  if(m < 12) return `${m} мес. назад`;
+  return `${Math.floor(m/12)} г. назад`;
+}
+
+// ================= NICK UI =================
+function buildSetupHTML(){
+  return `
+    <div id="nickPicker">
+      <input id="nickSearch" class="nick-search" placeholder="Поиск по никам..." oninput="renderNickList()">
+      <div class="nick-count" id="nickCount">Выбрано 0 / 10</div>
+      <div class="nick-list" id="nickList"></div>
+      <div class="nick-add">
+        <input id="nickNew" placeholder="Новый ник..." onkeydown="if(event.key==='Enter'){event.preventDefault();addNewNick();}">
+        <button type="button" title="Добавить" onclick="addNewNick()">+</button>
+      </div>
+      <div class="nick-actions">
+        <button class="btn-secondary" onclick="clearSelection()">Снять все</button>
+        <button class="btn-secondary" onclick="selectLastLineup()">Прошлый состав</button>
+      </div>
+      <div class="nick-actions">
+        <button class="btn-secondary" onclick="exportNicks()">📤 Экспорт</button>
+        <button class="btn-secondary" onclick="importNicks()">📥 Импорт</button>
+      </div>
+      <hr class="nick-sep">
+      <label class="lbl">Режим:</label>
+      <select id="modeInput" class="sel" onchange="localStorage.setItem('lol_drafter_mode', this.value)">
+        <option value="classic">Классика (только команды)</option>
+        <option value="random_3">Рандом 3 героев</option>
+      </select>
+      <label class="lbl">Тип драфта:</label>
+      <select id="draftTypeInput" class="sel" onchange="localStorage.setItem('lol_drafter_draft_type', this.value)">
+        <option value="snake">Змейка (1-2-2-2-2-1)</option>
+        <option value="one_by_one">По одному</option>
+        <option value="random">Случайно (без капитанов)</option>
+      </select>
+      <button id="startDraftBtn" class="btn-primary" onclick="startDraft()" disabled>🚀 НАЧАТЬ ДРАФТ (0/10)</button>
+      <p class="hint">Отметь ровно 10 игроков. Первые два отмеченных станут капитанами.</p>
+    </div>
+  `;
+}
+
+function renderNickList(){
+  const listEl = document.getElementById('nickList');
+  if(!listEl) return;
+  const searchInput = document.getElementById('nickSearch');
+  const search = (searchInput ? searchInput.value : '').trim().toLowerCase();
+  const filtered = search
+    ? nickDB.filter(n=>n.nick.toLowerCase().includes(search))
+    : nickDB;
+
+  if(!filtered.length){
+    listEl.innerHTML = '<p class="hint" style="padding:8px;margin:0;">' +
+      (search ? 'Никого не найдено' : 'База пуста. Введи первый ник ниже.') + '</p>';
+    return;
+  }
+
+  let html = '';
+  for(const e of filtered){
+    const checked = selectedNicks.has(e.nick) ? 'checked' : '';
+    const ago = e.lastUsed ? timeAgo(e.lastUsed) : 'никогда';
+    html += `<div class="nick-row" data-nick="${esc(e.nick)}">
+      <label class="nick-label">
+        <input type="checkbox" ${checked}>
+        <span class="nick-name">${esc(e.nick)}</span>
+        <span class="nick-meta">×${e.count} · ${ago}</span>
+      </label>
+      <button type="button" class="nick-del" title="Удалить из базы">✕</button>
+    </div>`;
+  }
+  listEl.innerHTML = html;
+
+  listEl.querySelectorAll('.nick-row').forEach(row=>{
+    const nick = row.dataset.nick;
+    const cb = row.querySelector('input[type=checkbox]');
+    const del = row.querySelector('.nick-del');
+    if(cb) cb.onchange = ()=>toggleNick(nick);
+    if(del) del.onclick = ()=>removeNick(nick);
+  });
+}
+
+function updateSelectedCount(){
+  const countEl = document.getElementById('nickCount');
+  const btn = document.getElementById('startDraftBtn');
+  const n = selectedNicks.size;
+  if(countEl){
+    countEl.textContent = `Выбрано ${n} / 10`;
+    countEl.style.color = n === 10 ? '#4ade80' : (n > 10 ? '#ff6347' : '#aaa');
+  }
+  if(btn){
+    btn.disabled = n !== 10;
+    btn.textContent = n === 10 ? '🚀 НАЧАТЬ ДРАФТ' : `🚀 НАЧАТЬ ДРАФТ (${n}/10)`;
+  }
+}
+
+function toggleNick(nick){
+  if(selectedNicks.has(nick)) selectedNicks.delete(nick);
+  else selectedNicks.add(nick);
+  saveSelection();
+  updateSelectedCount();
+}
+
+function removeNick(nick){
+  if(!confirm(`Удалить "${nick}" из базы навсегда?`)) return;
+  nickDB = nickDB.filter(n=>n.nick !== nick);
+  selectedNicks.delete(nick);
+  saveNickDB();
+  saveSelection();
+  renderNickList();
+  updateSelectedCount();
+}
+
+function addNewNick(){
+  const inp = document.getElementById('nickNew');
+  if(!inp) return;
+  const raw = inp.value.trim();
+  if(!raw) return;
+  const added = addOrGetNick(raw);
+  if(added){
+    selectedNicks.add(added.nick);
+    inp.value = '';
+    saveSelection();
+    renderNickList();
+    updateSelectedCount();
+  }
+}
+
+function clearSelection(){
+  selectedNicks.clear();
+  saveSelection();
+  renderNickList();
+  updateSelectedCount();
+}
+
+function selectLastLineup(){
+  const withHistory = nickDB.filter(n=>n.lastUsed > 0).sort((a,b)=>b.lastUsed - a.lastUsed);
+  if(withHistory.length < 10){
+    alert(`В базе только ${withHistory.length} человек с историей игр. Нужно минимум 10.`);
+    return;
+  }
+  selectedNicks.clear();
+  for(const e of withHistory.slice(0, 10)) selectedNicks.add(e.nick);
+  saveSelection();
+  renderNickList();
+  updateSelectedCount();
+}
+
+function exportNicks(){
+  const data = JSON.stringify(nickDB, null, 2);
+  const blob = new Blob([data], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `lol-drafter-nicks-${new Date().toISOString().slice(0,10)}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function importNicks(){
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = '.json,application/json';
+  input.onchange = (ev)=>{
+    const file = ev.target.files[0];
+    if(!file) return;
+    const reader = new FileReader();
+    reader.onload = ()=>{
+      try{
+        const arr = JSON.parse(reader.result);
+        if(!Array.isArray(arr)) throw new Error('Ожидался JSON-массив');
+        let added = 0;
+        for(const item of arr){
+          if(typeof item === 'string'){
+            if(!findNick(item)){
+              nickDB.push({nick: item.trim(), count: 0, lastUsed: 0});
+              added++;
+            }
+          } else if(item && item.nick){
+            const existing = findNick(item.nick);
+            const c = Number(item.count) || 0;
+            const lu = Number(item.lastUsed) || 0;
+            if(existing){
+              existing.count = Math.max(existing.count, c);
+              existing.lastUsed = Math.max(existing.lastUsed, lu);
+            } else {
+              nickDB.push({nick: String(item.nick).trim(), count: c, lastUsed: lu});
+              added++;
+            }
+          }
+        }
+        saveNickDB();
+        sortNicks();
+        renderNickList();
+        alert(`Импорт выполнен. Добавлено новых: ${added}, всего в базе: ${nickDB.length}`);
+      }catch(e){
+        alert('Ошибка импорта: ' + e.message);
+      }
+    };
+    reader.readAsText(file);
+  };
+  input.click();
+}
+
+// ================= WEBSOCKET =================
 function connect(){
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const wsUrl = `${proto}//${location.host}/ws/${ROOM_ID}` + (ADMIN_TOKEN ? `?admin=${ADMIN_TOKEN}` : '');
@@ -557,31 +875,35 @@ function copyLink(){
     .catch(()=>prompt('Скопируй ссылку для друзей:', plainUrl));
 }
 
+// ================= CONTROLS =================
 function renderControls(){
   const el = document.getElementById('controls');
-  let html = '';
 
   if(state.phase === 'setup'){
     if(!IS_ADMIN){
-      html += '<p class="hint" style="color:#aaa;">Ожидание, пока создатель комнаты настроит и запустит драфт...</p>';
-    } else {
-      html += '<label class="lbl">Игроки (ровно 10, по одному в строке):</label>';
-      html += '<textarea id="playersInput" rows="12" placeholder="Игрок 1&#10;Игрок 2&#10;...&#10;Игрок 10"></textarea>';
-      html += '<label class="lbl">Режим:</label>';
-      html += '<select id="modeInput" class="sel">';
-      html += '<option value="classic">Классика (только команды)</option>';
-      html += '<option value="random_3">Рандом 3 героев</option>';
-      html += '</select>';
-      html += '<label class="lbl">Тип драфта:</label>';
-      html += '<select id="draftTypeInput" class="sel">';
-      html += '<option value="snake">Змейка (1-2-2-2-2-1)</option>';
-      html += '<option value="one_by_one">По одному</option>';
-      html += '<option value="random">Случайно (без капитанов)</option>';
-      html += '</select>';
-      html += '<button class="btn-primary" onclick="startDraft()">🚀 НАЧАТЬ ДРАФТ</button>';
-      html += '<p class="hint">Первые два игрока станут капитанами.</p>';
+      if(!el.querySelector('.waiting-msg')){
+        el.innerHTML = '<p class="hint waiting-msg" style="color:#aaa;">Ожидание, пока создатель комнаты настроит и запустит драфт...</p>';
+      }
+      return;
     }
-  } else if(state.phase === 'drafting'){
+    // Уже отрисовано? Не пересобираем
+    if(el.querySelector('#nickPicker')){
+      updateSelectedCount();
+      return;
+    }
+    el.innerHTML = buildSetupHTML();
+    const mSel = document.getElementById('modeInput');
+    const dtSel = document.getElementById('draftTypeInput');
+    if(mSel) mSel.value = localStorage.getItem('lol_drafter_mode') || 'classic';
+    if(dtSel) dtSel.value = localStorage.getItem('lol_drafter_draft_type') || 'snake';
+    renderNickList();
+    updateSelectedCount();
+    return;
+  }
+
+  let html = '';
+
+  if(state.phase === 'drafting'){
     const turn = state.draft_sequence[state.turn_idx];
     const name = turn === 'A' ? '🔵 Team 1' : '🔴 Team 2';
     const color = turn === 'A' ? '#4a9eff' : '#ff4a4a';
@@ -602,13 +924,13 @@ function renderControls(){
 
     if(IS_ADMIN){
       if(state.mode === 'random_3'){
-        html += '<button class="btn-secondary" onclick="reroll(\\'champs\\')">🎲 Реролл героев</button>';
-        html += '<button class="btn-secondary" onclick="reroll(\\'roles_and_champs\\')">🔄 Реролл ролей и героев</button>';
+        html += `<button class="btn-secondary" onclick="reroll('champs')">🎲 Реролл героев</button>`;
+        html += `<button class="btn-secondary" onclick="reroll('roles_and_champs')">🔄 Реролл ролей и героев</button>`;
       } else {
-        html += '<button class="btn-secondary" onclick="reroll(\\'roles_and_champs\\')">🔄 Реролл ролей</button>';
+        html += `<button class="btn-secondary" onclick="reroll('roles_and_champs')">🔄 Реролл ролей</button>`;
       }
-      html += '<button class="btn-danger" onclick="reroll(\\'all\\')">🎲 Реролл всего</button>';
-      html += '<button class="btn-danger" onclick="reroll(\\'all_role_change\\')">🔥 Реролл всего + смена роли</button>';
+      html += `<button class="btn-danger" onclick="reroll('all')">🎲 Реролл всего</button>`;
+      html += `<button class="btn-danger" onclick="reroll('all_role_change')">🔥 Реролл всего + смена роли</button>`;
     }
 
     if(state.mode === 'random_3' && state.last_fallback){
@@ -623,6 +945,7 @@ function renderControls(){
   el.innerHTML = html;
 }
 
+// ================= BOARD =================
 function renderBoard(){
   const el = document.getElementById('board');
   el.innerHTML = `<div class="team-grid">${renderTeamBox('A','🔵 Team 1','')}${renderTeamBox('B','🔴 Team 2','red')}</div>`;
@@ -663,12 +986,24 @@ function render(){
   renderBoard();
 }
 
+// ================= ACTIONS =================
 function startDraft(){
-  const raw = document.getElementById('playersInput').value;
-  const players = raw.split(String.fromCharCode(10)).map(x=>x.trim()).filter(x=>x);
-  if(players.length !== 10){alert(`Нужно ровно 10 игроков (сейчас ${players.length})`); return;}
+  if(selectedNicks.size !== 10){
+    alert(`Нужно ровно 10 игроков (сейчас ${selectedNicks.size})`);
+    return;
+  }
+  if(state.phase !== 'setup') return;
+  const players = Array.from(selectedNicks);
   const mode = document.getElementById('modeInput').value;
   const draft_type = document.getElementById('draftTypeInput').value;
+
+  // +1 к счётчикам и запоминаем lastUsed ДО отправки на сервер
+  bumpNickCounts(players);
+
+  // Немедленно блокируем кнопку, чтобы предотвратить двойной клик
+  const btn = document.getElementById('startDraftBtn');
+  if(btn){ btn.disabled = true; btn.textContent = '⏳ Запуск...'; }
+
   send({action:'start_draft', players, mode, draft_type});
 }
 
@@ -702,6 +1037,9 @@ function swapRole(el){
 function reroll(mode){ send({action:'reroll', mode: mode}); }
 function resetAll(){ if(confirm('Сбросить всё?')) send({action:'reset'}); }
 
+// ================= INIT =================
+loadNickDB();
+loadSelection();
 connect();
 </script>
 </body>
