@@ -612,7 +612,7 @@ function renderControls(){
     } else {
       html += '<p class="hint" style="color:#aaa;">Создатель комнаты выбирает игроков. Вы можете менять роли кнопками на карточках.</p>';
     }
-   } else if(state.phase === 'results'){
+  } else if(state.phase === 'results'){
     if(state.mode === 'random_3'){
       html += `<p style="color:#888;font-size:12px;">📜 История рероллов: ${state.rolled_history.length} героев</p>`;
     }
@@ -633,6 +633,12 @@ function renderControls(){
     }
     html += '<p class="hint">Клик по герою — забанить/разбанить (можно только одного из трёх). Кнопка роли — поменять позиции.</p>';
   }
+
+  if(IS_ADMIN){
+    html += '<button class="btn-secondary" style="margin-top:20px;" onclick="resetAll()">❌ Сброс</button>';
+  }
+  el.innerHTML = html;
+}
 
 function renderBoard(){
   const el = document.getElementById('board');
