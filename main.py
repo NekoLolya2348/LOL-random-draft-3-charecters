@@ -182,8 +182,7 @@ def _swap_role(state: dict, team_key: str, from_idx: int, to_role: str):
         return
     if not (0 <= from_idx < 5 and 0 <= to_idx < 5):
         return
-        
-    # Вот эти две строки вы потеряли — они и меняют ники местами:
+    # Меняем местами ТОЛЬКО игроков (ники). Герои остаются привязаны к слотам.
     team = state["team_a"] if team_key == "A" else state["team_b"]
     team[from_idx], team[to_idx] = team[to_idx], team[from_idx]
 
@@ -212,21 +211,6 @@ def _set_ban(state: dict, champ: str, banned: bool):
             state["banned"].remove(champ)
 
 
-def _shuffle_team_no_same_role(team, prev_roles, max_attempts=500):
-    """Перемешать игроков внутри команды так, чтобы никто не остался на прежней роли."""
-    team = list(team)
-    for _ in range(max_attempts):
-        random.shuffle(team)
-        ok = True
-        for i, p in enumerate(team):
-            if p and prev_roles.get(p) == i:
-                ok = False
-                break
-        if ok:
-            return team
-    return team
-
-
 def _shuffle_all_no_same_role(all_players, prev_roles, max_attempts=1000):
     """Перемешать 10 игроков в 2 команды так, чтобы никто не остался на прежней роли."""
     all_players = list(all_players)
@@ -236,7 +220,6 @@ def _shuffle_all_no_same_role(all_players, prev_roles, max_attempts=1000):
         random.shuffle(all_players)
         ok = True
         for i, p in enumerate(all_players):
-            # i%5 = индекс роли (0..4) в новой команде
             if prev_roles.get(p) == (i % 5):
                 ok = False
                 break
@@ -265,17 +248,17 @@ def _reroll(state: dict, mode: str):
         if p:
             prev_roles[p] = i
 
-    if mode == 'champs':
+    if mode == "champs":
         pass
-    elif mode == 'roles_and_champs':
+    elif mode == "roles_and_champs":
         random.shuffle(state["team_a"])
         random.shuffle(state["team_b"])
-    elif mode == 'all':
+    elif mode == "all":
         all_players = [p for p in state["team_a"] + state["team_b"] if p]
         random.shuffle(all_players)
         state["team_a"] = all_players[:5]
         state["team_b"] = all_players[5:]
-    elif mode == 'all_role_change':
+    elif mode == "all_role_change":
         all_players = [p for p in state["team_a"] + state["team_b"] if p]
         all_players = _shuffle_all_no_same_role(all_players, prev_roles)
         state["team_a"] = all_players[:5]
@@ -358,10 +341,10 @@ async def room_page(room_id: str):
 async def ws_endpoint(ws: WebSocket, room_id: str, admin: str = None):
     await ws.accept()
     room = get_or_create_room(room_id)
-    
+
     if admin and admin == room.admin_token:
         room.admins.add(ws)
-    
+
     room.clients.add(ws)
     try:
         await ws.send_json({"type": "state", "data": room.state})
@@ -386,10 +369,10 @@ async def head_root():
 async def serve_image(name: str):
     if "." in name:
         name = name.rsplit(".", 1)[0]
-    
+
     candidates = set()
     candidates.add(name)
-    
+
     if name in RU_TO_EN:
         candidates.add(RU_TO_EN[name])
     else:
@@ -397,7 +380,7 @@ async def serve_image(name: str):
             if en.lower() == name.lower():
                 candidates.add(ru)
                 break
-    
+
     variants = set()
     for c in candidates:
         variants.add(c)
@@ -406,7 +389,7 @@ async def serve_image(name: str):
         variants.add(c.replace("'", ""))
         variants.add(c.replace(" ", "").replace("'", ""))
         variants.add(c.replace(" ", "_").replace("'", ""))
-        
+
     for v in variants:
         for ext in [".png", ".PNG", ".jpg", ".JPG", ".jpeg", ".webp"]:
             p = CHAMP_IMAGES_DIR / f"{v}{ext}"
@@ -603,7 +586,7 @@ function renderControls(){
     const name = turn === 'A' ? '🔵 Team 1' : '🔴 Team 2';
     const color = turn === 'A' ? '#4a9eff' : '#ff4a4a';
     html += `<h3 style="color:${color};margin-top:0;">Ход: ${name}</h3>`;
-    
+
     if(IS_ADMIN){
       html += '<label class="lbl">Пул игроков:</label>';
       for(const p of state.available_players){
@@ -619,13 +602,13 @@ function renderControls(){
 
     if(IS_ADMIN){
       if(state.mode === 'random_3'){
-        html += '<button class="btn-secondary" onclick="reroll(\'champs\')">🎲 Реролл героев</button>';
-        html += '<button class="btn-secondary" onclick="reroll(\'roles_and_champs\')">🔄 Реролл ролей и героев</button>';
+        html += '<button class="btn-secondary" onclick="reroll(\\'champs\\')">🎲 Реролл героев</button>';
+        html += '<button class="btn-secondary" onclick="reroll(\\'roles_and_champs\\')">🔄 Реролл ролей и героев</button>';
       } else {
-        html += '<button class="btn-secondary" onclick="reroll(\'roles_and_champs\')">🔄 Реролл ролей</button>';
+        html += '<button class="btn-secondary" onclick="reroll(\\'roles_and_champs\\')">🔄 Реролл ролей</button>';
       }
-      html += '<button class="btn-danger" onclick="reroll(\'all\')">🎲 Реролл всего</button>';
-      html += '<button class="btn-danger" onclick="reroll(\'all_role_change\')">🔥 Реролл всего + смена роли</button>';
+      html += '<button class="btn-danger" onclick="reroll(\\'all\\')">🎲 Реролл всего</button>';
+      html += '<button class="btn-danger" onclick="reroll(\\'all_role_change\\')">🔥 Реролл всего + смена роли</button>';
     }
 
     if(state.mode === 'random_3' && state.last_fallback){
