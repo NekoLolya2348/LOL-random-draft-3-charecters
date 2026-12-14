@@ -212,20 +212,80 @@ def _set_ban(state: dict, champ: str, banned: bool):
             state["banned"].remove(champ)
 
 
-def _reroll(state: dict, roles: bool):
+def _shuffle_team_no_same_role(team, prev_roles, max_attempts=500):
+    """Перемешать игроков внутри команды так, чтобы никто не остался на прежней роли."""
+    team = list(team)
+    for _ in range(max_attempts):
+        random.shuffle(team)
+        ok = True
+        for i, p in enumerate(team):
+            if p and prev_roles.get(p) == i:
+                ok = False
+                break
+        if ok:
+            return team
+    return team
+
+
+def _shuffle_all_no_same_role(all_players, prev_roles, max_attempts=1000):
+    """Перемешать 10 игроков в 2 команды так, чтобы никто не остался на прежней роли."""
+    all_players = list(all_players)
+    if not all_players:
+        return all_players
+    for _ in range(max_attempts):
+        random.shuffle(all_players)
+        ok = True
+        for i, p in enumerate(all_players):
+            # i%5 = индекс роли (0..4) в новой команде
+            if prev_roles.get(p) == (i % 5):
+                ok = False
+                break
+        if ok:
+            return all_players
+    return all_players
+
+
+def _reroll(state: dict, mode: str):
+    """
+    mode:
+      'champs'           - только чемпионы (роли/команды не трогаем)
+      'roles_and_champs' - чемпионы + перемешивание ролей ВНУТРИ команд
+      'all'              - чемпионы + полное перемешивание всех 10 игроков (могут поменяться команды)
+      'all_role_change'  - то же что 'all', но ГАРАНТИЯ что никто не получит прежнюю роль
+    """
     if state["phase"] != "results":
         return
 
-    # «Реролл всего» — перемешиваем игроков внутри команд (меняются роли),
-    # в рандом-режиме ещё и заново раздаём героев.
-    if roles:
+    # Запоминаем прежние роли (индекс 0..4 для каждого игрока)
+    prev_roles = {}
+    for i, p in enumerate(state["team_a"]):
+        if p:
+            prev_roles[p] = i
+    for i, p in enumerate(state["team_b"]):
+        if p:
+            prev_roles[p] = i
+
+    if mode == 'champs':
+        pass
+    elif mode == 'roles_and_champs':
         random.shuffle(state["team_a"])
         random.shuffle(state["team_b"])
+    elif mode == 'all':
+        all_players = [p for p in state["team_a"] + state["team_b"] if p]
+        random.shuffle(all_players)
+        state["team_a"] = all_players[:5]
+        state["team_b"] = all_players[5:]
+    elif mode == 'all_role_change':
+        all_players = [p for p in state["team_a"] + state["team_b"] if p]
+        all_players = _shuffle_all_no_same_role(all_players, prev_roles)
+        state["team_a"] = all_players[:5]
+        state["team_b"] = all_players[5:]
+    else:
+        return
 
     if state["mode"] == "random_3":
         _assign_champs(state, reroll_roles=False)
     else:
-        # классика: героев нет, но баны на всякий случай чистим
         state["banned"] = []
 
 
@@ -265,7 +325,7 @@ async def handle_action(room: Room, ws: WebSocket, data: dict):
     elif action == "set_ban":
         _set_ban(state, data.get("champ", ""), bool(data.get("banned", False)))
     elif action == "reroll":
-        _reroll(state, bool(data.get("roles", False)))
+        _reroll(state, data.get("mode", "champs"))
     elif action == "reset":
         _reset(state)
     else:
@@ -552,16 +612,20 @@ function renderControls(){
     } else {
       html += '<p class="hint" style="color:#aaa;">Создатель комнаты выбирает игроков. Вы можете менять роли кнопками на карточках.</p>';
     }
-  } else if(state.phase === 'results'){
+   } else if(state.phase === 'results'){
     if(state.mode === 'random_3'){
       html += `<p style="color:#888;font-size:12px;">📜 История рероллов: ${state.rolled_history.length} героев</p>`;
     }
 
     if(IS_ADMIN){
-      html += '<button class="btn-danger" onclick="reroll(true)">🎲 Реролл всего</button>';
       if(state.mode === 'random_3'){
-        html += '<button class="btn-secondary" onclick="reroll(false)">🔄 Реролл только героев</button>';
+        html += '<button class="btn-secondary" onclick="reroll(\'champs\')">🎲 Реролл героев</button>';
+        html += '<button class="btn-secondary" onclick="reroll(\'roles_and_champs\')">🔄 Реролл ролей и героев</button>';
+      } else {
+        html += '<button class="btn-secondary" onclick="reroll(\'roles_and_champs\')">🔄 Реролл ролей</button>';
       }
+      html += '<button class="btn-danger" onclick="reroll(\'all\')">🎲 Реролл всего</button>';
+      html += '<button class="btn-danger" onclick="reroll(\'all_role_change\')">🔥 Реролл всего + смена роли</button>';
     }
 
     if(state.mode === 'random_3' && state.last_fallback){
@@ -569,12 +633,6 @@ function renderControls(){
     }
     html += '<p class="hint">Клик по герою — забанить/разбанить (можно только одного из трёх). Кнопка роли — поменять позиции.</p>';
   }
-
-  if(IS_ADMIN){
-    html += '<button class="btn-secondary" style="margin-top:20px;" onclick="resetAll()">❌ Сброс</button>';
-  }
-  el.innerHTML = html;
-}
 
 function renderBoard(){
   const el = document.getElementById('board');
@@ -652,7 +710,7 @@ function swapRole(el){
   closeRoleModal();
 }
 
-function reroll(roles){ send({action:'reroll', roles}); }
+function reroll(mode){ send({action:'reroll', mode: mode}); }
 function resetAll(){ if(confirm('Сбросить всё?')) send({action:'reset'}); }
 
 connect();
